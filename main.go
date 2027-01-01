@@ -24,15 +24,22 @@ func say(english, es string, args ...any) string {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "--console" {
+		console()
+		return
+	}
+	window()
+}
+
+// console does the same without a window: for tests and for anyone who prefers it.
+func console() {
 	keys := bufio.NewReader(os.Stdin)
 	fmt.Print("Imperial Raiders Updater\n\n")
 	code := 0
 	if err := run(keys); err != nil {
-		fmt.Println("\n" + explain(err))
+		fmt.Println("\n" + reason(err) + "\n" + say("Your addon was not changed.", "Tu addon no cambió.") + "\n(" + err.Error() + ")")
 		code = 1
 	}
-	fmt.Print("\n" + say("Press Enter to close.", "Pulsa Enter para cerrar."))
-	keys.ReadString('\n')
 	os.Exit(code)
 }
 
@@ -42,52 +49,71 @@ func run(keys *bufio.Reader) error {
 		return err
 	}
 	fmt.Println("WoW: " + game)
-
-	addons := filepath.Join(game, "Interface", "AddOns")
-	have := installedVersion(filepath.Join(addons, addon))
-	fmt.Println(say("Looking for a new version...", "Buscando una versión nueva..."))
-	latest, err := latestRelease()
+	done, err := update(game, func(view) {})
 	if err != nil {
 		return err
 	}
-	if have != "" && !newer(latest.version, have) {
-		fmt.Println(say("Imperial Raiders EPGP %s is up to date.", "Imperial Raiders EPGP %s está al día.", have))
-		return nil
-	}
-	data, err := download(latest)
-	if err != nil {
-		return err
-	}
-	if err := install(addons, data); err != nil {
-		return err
-	}
-	if have == "" {
-		fmt.Println(say("Imperial Raiders EPGP %s installed.", "Imperial Raiders EPGP %s instalado.", latest.version))
-		fmt.Println(say("If WoW is open, close it and open it again.", "Si tienes WoW abierto, ciérralo y vuelve a abrirlo."))
-	} else {
-		fmt.Println(say("Imperial Raiders EPGP updated: %s -> %s", "Imperial Raiders EPGP actualizado: %s -> %s", have, latest.version))
-		fmt.Println(say("If WoW is open, type /reload in the chat.", "Si tienes WoW abierto, escribe /reload en el chat."))
-	}
+	v := doneView(done)
+	fmt.Println(v.head + ": " + v.version + "\n" + v.detail)
 	return nil
 }
 
-// askGame returns the _retail_ folder: the remembered one, the one Windows knows, or the one the player types.
-func askGame(keys *bufio.Reader) (string, error) {
-	remembered := filepath.Join(settingsFolder(), "wow.txt")
-	saved, _ := os.ReadFile(remembered)
+type result struct {
+	have, now string // versions before and after
+	changed   bool
+}
+
+// update brings the addon of that _retail_ folder to the newest version.
+func update(game string, tell func(view)) (result, error) {
+	addons := filepath.Join(game, "Interface", "AddOns")
+	have := installedVersion(filepath.Join(addons, addon))
+	tell(searchingView())
+	latest, err := latestRelease()
+	if err != nil {
+		return result{}, err
+	}
+	if have != "" && !newer(latest.version, have) {
+		return result{have, have, false}, nil
+	}
+	data, err := download(latest, func(part float64) { tell(downloadingView(have, latest.version, part)) })
+	if err != nil {
+		return result{}, err
+	}
+	if err := install(addons, data); err != nil {
+		return result{}, err
+	}
+	return result{have, latest.version, true}, nil
+}
+
+func rememberedFile() string { return filepath.Join(settingsFolder(), "wow.txt") }
+
+func remember(game string) {
+	if os.MkdirAll(filepath.Dir(rememberedFile()), 0o755) == nil {
+		os.WriteFile(rememberedFile(), []byte(game), 0o644)
+	}
+}
+
+// findGame returns the _retail_ folder: the remembered one, or the one Windows knows. Empty if there is none.
+func findGame() string {
+	saved, _ := os.ReadFile(rememberedFile())
 	for _, place := range append([]string{string(saved)}, gamePlaces()...) {
 		if game := retail(place); game != "" {
-			return game, nil
+			return game
 		}
 	}
+	return ""
+}
+
+// askGame is findGame, or the folder the player types.
+func askGame(keys *bufio.Reader) (string, error) {
+	if game := findGame(); game != "" {
+		return game, nil
+	}
 	for {
-		fmt.Println(say("WoW was not found. Drag its folder here, or type its path, and press Enter:",
-			"No encontré WoW. Arrastra aquí su carpeta, o escribe la ruta, y pulsa Enter:"))
+		fmt.Println(say("WoW was not found. Type its folder and press Enter:", "No encontré WoW. Escribe su carpeta y pulsa Enter:"))
 		line, err := keys.ReadString('\n')
 		if game := retail(line); game != "" {
-			if os.MkdirAll(filepath.Dir(remembered), 0o755) == nil {
-				os.WriteFile(remembered, []byte(game), 0o644)
-			}
+			remember(game)
 			return game, nil
 		}
 		if err != nil {
@@ -139,23 +165,21 @@ var (
 	errInUse   = errors.New("addon folder in use")
 )
 
-func explain(err error) string {
-	var text string
+// reason says what happened in plain words.
+func reason(err error) string {
 	switch {
 	case errors.Is(err, errNoGame):
-		return say("No WoW folder was given. Nothing was changed.", "No se indicó la carpeta de WoW. No se cambió nada.")
+		return say("No WoW folder was given.", "No se indicó la carpeta de WoW.")
 	case errors.Is(err, errNetwork):
-		text = say("GitHub did not answer. Check your connection and try again later.", "GitHub no respondió. Revisa tu conexión e inténtalo más tarde.")
+		return say("GitHub did not answer. Check your connection.", "GitHub no respondió. Revisa tu conexión.")
 	case errors.Is(err, errRelease):
-		text = say("No version to download was found on GitHub.", "No encontré ninguna versión para descargar en GitHub.")
+		return say("There is no version to download on GitHub.", "No hay ninguna versión para descargar en GitHub.")
 	case errors.Is(err, errDamaged):
-		text = say("The download is damaged. Try again.", "La descarga llegó dañada. Inténtalo de nuevo.")
+		return say("The download is damaged.", "La descarga llegó dañada.")
 	case errors.Is(err, errLinked):
-		text = say("The addon folder is a link, so it was left alone.", "La carpeta del addon es un enlace, así que no la toqué.")
+		return say("The addon folder is a link, so it was left alone.", "La carpeta del addon es un enlace, así que no la toqué.")
 	case errors.Is(err, errInUse), errors.Is(err, fs.ErrPermission):
-		text = say("Windows did not allow the change. Close WoW and try again.", "Windows no permitió el cambio. Cierra WoW e inténtalo de nuevo.")
-	default:
-		text = say("Something went wrong.", "Algo salió mal.")
+		return say("Windows did not allow the change. Close WoW.", "Windows no permitió el cambio. Cierra WoW.")
 	}
-	return text + "\n" + say("Your addon was not changed.", "Tu addon no cambió.") + "\n(" + err.Error() + ")"
+	return say("Something went wrong.", "Algo salió mal.")
 }

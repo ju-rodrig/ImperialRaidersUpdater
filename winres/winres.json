@@ -1,0 +1,5 @@
+{
+  "RT_GROUP_ICON": {"APP": {"0000": "../art/shield.png"}},
+  "RT_MANIFEST": {"#1": {"0409": {"identity": {"name": "ImperialRaidersUpdater", "version": "0.2.0.0"}, "description": "Imperial Raiders Updater", "minimum-os": "win7", "execution-level": "as invoker", "dpi-awareness": "system", "long-path-aware": true, "use-common-controls-v6": true}}},
+  "RT_VERSION": {"#1": {"0000": {"fixed": {"file_version": "0.2.0.0", "product_version": "0.2.0.0"}, "info": {"0409": {"FileDescription": "Imperial Raiders Updater", "ProductName": "Imperial Raiders Updater", "FileVersion": "0.2.0", "ProductVersion": "0.2.0", "LegalCopyright": "MIT License", "OriginalFilename": "ImperialRaidersUpdater.exe"}}}}}
+}

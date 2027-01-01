@@ -22,7 +22,7 @@ type release struct {
 
 var client = &http.Client{Timeout: 2 * time.Minute}
 
-func get(url string, limit int64) ([]byte, error) {
+func get(url string, limit int64, tell func(float64)) ([]byte, error) {
 	request, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return nil, err
@@ -36,7 +36,7 @@ func get(url string, limit int64) ([]byte, error) {
 	if answer.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("%w: %s", errNetwork, answer.Status)
 	}
-	data, err := io.ReadAll(io.LimitReader(answer.Body, limit+1))
+	data, err := io.ReadAll(io.LimitReader(&counter{from: answer.Body, size: answer.ContentLength, tell: tell}, limit+1))
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", errNetwork, err)
 	}
@@ -46,9 +46,25 @@ func get(url string, limit int64) ([]byte, error) {
 	return data, nil
 }
 
+// counter tells how much of the download has arrived, from 0 to 1.
+type counter struct {
+	from       io.Reader
+	size, done int64
+	tell       func(float64)
+}
+
+func (c *counter) Read(p []byte) (int, error) {
+	n, err := c.from.Read(p)
+	c.done += int64(n)
+	if c.tell != nil && c.size > 0 {
+		c.tell(float64(c.done) / float64(c.size))
+	}
+	return n, err
+}
+
 // latestRelease finds the highest version, betas included.
 func latestRelease() (release, error) {
-	data, err := get(releasesURL, 5<<20)
+	data, err := get(releasesURL, 5<<20, nil)
 	if err != nil {
 		return release{}, err
 	}
@@ -83,8 +99,8 @@ func latestRelease() (release, error) {
 }
 
 // download returns the zip, only if it is exactly the file GitHub has.
-func download(one release) ([]byte, error) {
-	data, err := get(one.url, maxDownload)
+func download(one release, tell func(float64)) ([]byte, error) {
+	data, err := get(one.url, maxDownload, tell)
 	if err != nil {
 		return nil, err
 	}

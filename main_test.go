@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -169,6 +170,39 @@ func TestRetail(t *testing.T) {
 	for _, place := range []string{"", "x", filepath.Dir(root)} {
 		if got := retail(place); got != "" {
 			t.Errorf("%q gave %q", place, got)
+		}
+	}
+}
+
+// Every view fits in the window, in both languages. With UPDATER_PICTURES=folder it also saves them.
+func TestViews(t *testing.T) {
+	defer func(before bool) { spanish = before }(spanish)
+	p := newPainter(1.5)
+	for _, spanish = range []bool{false, true} {
+		for name, v := range map[string]view{
+			"search": searchingView(), "download": downloadingView("0.29.1", "0.30.0", .6), "updated": doneView(result{"0.29.1", "0.30.0", true}),
+			"installed": doneView(result{"", "0.30.0", true}), "latest": doneView(result{"0.30.0", "0.30.0", false}), "folder": folderView(false), "wrong": folderView(true),
+			"network": errorView(errNetwork), "release": errorView(errRelease), "linked": errorView(errLinked), "inuse": errorView(errInUse), "damaged": errorView(errDamaged),
+		} {
+			const wide = windowW - 186 - 28
+			height := len(p.wrap(p.bold(28), v.head, wide))*32 + len(p.wrap(p.regular(18), v.detail, wide))*24
+			if v.version != "" {
+				height += 30
+			}
+			if 112+height-24 > windowH-62-10 {
+				t.Errorf("%s: the text reaches the buttons", name)
+			}
+			for _, b := range v.buttons {
+				if p.width(p.bold(18), b.label) > 140 {
+					t.Errorf("%s: %q does not fit", name, b.label)
+				}
+			}
+			img := p.paint(v, -1, .4)
+			if folder := os.Getenv("UPDATER_PICTURES"); folder != "" {
+				var out bytes.Buffer
+				png.Encode(&out, img)
+				os.WriteFile(filepath.Join(folder, fmt.Sprintf("%s-%v.png", name, spanish)), out.Bytes(), 0o644)
+			}
 		}
 	}
 }

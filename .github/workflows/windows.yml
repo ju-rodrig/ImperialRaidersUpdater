@@ -10,17 +10,18 @@ jobs:
       - uses: actions/checkout@v4
       - name: Unit tests
         run: go test -count=1 -v ./...
-      - name: The published program, with a pretend WoW folder
+      - name: Build
         shell: pwsh
         env:
-          GH_TOKEN: ${{ github.token }}
+          CGO_ENABLED: 0
+        run: go build -trimpath -ldflags="-s -w -H windowsgui" -o exe/ImperialRaidersUpdater.exe .
+      - name: The program, with a pretend WoW folder
+        shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           (Get-CimInstance Win32_OperatingSystem).Caption
-          $tag = gh release list -R $env:GITHUB_REPOSITORY --limit 1 --json tagName --jq '.[0].tagName'
-          gh release download $tag -R $env:GITHUB_REPOSITORY -p '*.exe' -D exe
           $exe = (Resolve-Path exe/ImperialRaidersUpdater.exe).Path
-          "$tag  " + (Get-FileHash $exe).Hash
+          (Get-FileHash $exe).Hash
 
           $game = 'D:\Pretend games\World of Warcraft'
           $addons = "$game\_retail_\Interface\AddOns"
@@ -30,7 +31,7 @@ jobs:
           function Version { (Select-String $toc -Pattern '^## Version:\s*(\S+)').Matches[0].Groups[1].Value }
           function Check($ok, $what) { if (-not $ok) { throw "FAILED: $what" }; "OK: $what" }
           function Updater($keys) {
-            $keys | & $exe | Tee-Object -Variable out | Out-Host
+            $keys | & $exe --console | Tee-Object -Variable out | Out-Host
             $script:code = $LASTEXITCODE; $script:said = $out -join "`n"
           }
 
@@ -59,6 +60,16 @@ jobs:
           Check ($code -eq 0 -and (Version) -eq $latest) 'updated'
           Check ((Get-Content "$addons\OtherAddon\keep.lua") -eq 'keep') 'other addons untouched'
           Check (@(Get-ChildItem "$game\_retail_\Interface").Count -eq 1) 'no temporary folders left'
+      - name: The window
+        shell: pwsh
+        run: ./.github/window-test.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: program
+          path: |
+            exe/
+            pictures/
       - name: Microsoft Defender
         shell: pwsh
         continue-on-error: true
