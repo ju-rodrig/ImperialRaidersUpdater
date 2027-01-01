@@ -43,8 +43,8 @@ function Click($x, $y) {
 function Open {
   $script:process = Start-Process $exe -PassThru
   $script:window = [IntPtr]::Zero
-  $ok = Wait { $script:window = [Win]::FindWindow('ImperialRaidersUpdater', $null); $script:window -ne [IntPtr]::Zero }
-  Check $ok 'the window opens'
+  $ok = Wait { $script:window = [Win]::FindWindow('ImperialRaidersUpdater', [NullString]::Value); $script:window -ne [IntPtr]::Zero }
+  Check ($ok -and -not $process.HasExited) 'the window opens'
 }
 
 Remove-Item -Recurse -Force $key, "$env:APPDATA\ImperialRaidersUpdater" -ErrorAction SilentlyContinue
