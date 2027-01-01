@@ -1,0 +1,68 @@
+name: Windows test
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit tests
+        run: go test -count=1 -v ./...
+      - name: The published program, with a pretend WoW folder
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          (Get-CimInstance Win32_OperatingSystem).Caption
+          $tag = gh release list -R $env:GITHUB_REPOSITORY --limit 1 --json tagName --jq '.[0].tagName'
+          gh release download $tag -R $env:GITHUB_REPOSITORY -p '*.exe' -D exe
+          $exe = (Resolve-Path exe/ImperialRaidersUpdater.exe).Path
+          "$tag  " + (Get-FileHash $exe).Hash
+
+          $game = 'D:\Pretend games\World of Warcraft'
+          $addons = "$game\_retail_\Interface\AddOns"
+          $toc = "$addons\ImperialRaidersEPGP\ImperialRaidersEPGP.toc"
+          New-Item -ItemType Directory "$addons\OtherAddon" | Out-Null
+          Set-Content "$addons\OtherAddon\keep.lua" 'keep'
+          function Version { (Select-String $toc -Pattern '^## Version:\s*(\S+)').Matches[0].Groups[1].Value }
+          function Check($ok, $what) { if (-not $ok) { throw "FAILED: $what" }; "OK: $what" }
+          function Updater($keys) {
+            $keys | & $exe | Tee-Object -Variable out | Out-Host
+            $script:code = $LASTEXITCODE; $script:said = $out -join "`n"
+          }
+
+          '--- no folder given'
+          Updater "`n"
+          Check ($code -eq 1) 'says it was not found and ends'
+          '--- installs in the typed folder'
+          Updater "`"$game`"`n`n"
+          Check ($code -eq 0 -and (Test-Path $toc)) 'installed'
+          $latest = Version
+          '--- up to date, folder remembered'
+          Updater "`n"
+          Check ($code -eq 0 -and $said -match 'up to date') 'up to date'
+
+          Remove-Item -Recurse "$env:APPDATA\ImperialRaidersUpdater"
+          $key = 'HKLM:\SOFTWARE\WOW6432Node\Blizzard Entertainment\World of Warcraft'
+          New-Item -Force $key | Out-Null
+          Set-ItemProperty $key InstallPath "$game\_retail_\"
+          (Get-Content $toc) -replace '^## Version:.*', '## Version: 0.1.0' | Set-Content $toc
+          '--- a file of the addon is in use'
+          $held = [IO.File]::Open($toc, 'Open', 'Read', 'Read')
+          try { Updater "`n" } finally { $held.Close() }
+          Check ($code -eq 1 -and (Version) -eq '0.1.0') 'nothing changed while in use'
+          '--- updates, folder from the registry'
+          Updater "`n"
+          Check ($code -eq 0 -and (Version) -eq $latest) 'updated'
+          Check ((Get-Content "$addons\OtherAddon\keep.lua") -eq 'keep') 'other addons untouched'
+          Check (@(Get-ChildItem "$game\_retail_\Interface").Count -eq 1) 'no temporary folders left'
+      - name: Microsoft Defender
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          Get-MpComputerStatus | Select-Object AMServiceEnabled, AntivirusEnabled, AntivirusSignatureLastUpdated | Format-List
+          & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File (Resolve-Path exe/ImperialRaidersUpdater.exe).Path -DisableRemediation
+          "code $LASTEXITCODE"
